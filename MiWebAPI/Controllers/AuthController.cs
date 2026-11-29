@@ -869,6 +869,57 @@ public class AuthController : ControllerBase
         }
     }
 
+    [HttpGet("medicamentos/tomas-anteriores/{idUsuario:long}/{idMedicamento:long}")]
+    public async Task<IActionResult> ObtenerTomasAnteriores(long idUsuario, long idMedicamento, [FromQuery] DateTime? fecha = null)
+    {
+        var tomas = new List<object>();
+
+        try
+        {
+            await using var conn = new SqlConnection(CadenaSql);
+            await using var cmd = new SqlCommand("dbo.sp_Medicamento_ListarTomasAnteriores", conn)
+            {
+                CommandType = CommandType.StoredProcedure
+            };
+
+            cmd.Parameters.Add("@IdUsuario", SqlDbType.BigInt).Value = idUsuario;
+            cmd.Parameters.Add("@IdMedicamento", SqlDbType.BigInt).Value = idMedicamento;
+            cmd.Parameters.Add("@Fecha", SqlDbType.Date).Value = fecha.HasValue ? fecha.Value.Date : DBNull.Value;
+
+            await conn.OpenAsync();
+            await using var reader = await cmd.ExecuteReaderAsync();
+
+            while (await reader.ReadAsync())
+            {
+                var fechaProgramada = reader.GetDateTime(reader.GetOrdinal("FECHA_HORA_PROGRAMADA"));
+                var fechaConfirmadaIdx = reader.GetOrdinal("FECHA_HORA_CONFIRMADA");
+                DateTime? fechaConfirmada = reader.IsDBNull(fechaConfirmadaIdx)
+                    ? null
+                    : reader.GetDateTime(fechaConfirmadaIdx);
+
+                tomas.Add(new
+                {
+                    idToma = reader.GetInt64(reader.GetOrdinal("ID_TOMA")),
+                    numeroToma = reader.GetInt64(reader.GetOrdinal("NUMERO_TOMA")),
+                    fechaHoraProgramada = fechaProgramada,
+                    hora = fechaProgramada.ToString("HH:mm"),
+                    fechaHoraConfirmada = fechaConfirmada,
+                    estado = reader.GetString(reader.GetOrdinal("ESTADO"))
+                });
+            }
+
+            return Ok(tomas);
+        }
+        catch (SqlException ex)
+        {
+            return RespuestaError(ex);
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { message = "Error al obtener las tomas anteriores.", detalle = ex.Message });
+        }
+    }
+
     [HttpGet("agenda/hoy/{idUsuario}")]
     public IActionResult ObtenerAgendaHoy(long idUsuario)
     {
