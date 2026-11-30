@@ -155,6 +155,14 @@
                     <div class="p-6 md:px-10 md:pt-9 pb-5">
                         <h2 class="text-xl md:text-2xl font-bold text-crono-dark">¡Hola <span id="nombreUsuario">_____</span>!</h2>
                         <p class="text-gray-800 md:text-gray-700 mt-1.5 md:text-base font-medium md:font-semibold">Controla tus tomas de hoy</p>
+
+                        <!-- Aviso explícito y responsivo sobre la ventana de registro -->
+                        <div class="mt-3 bg-white/85 border border-crono-teal/30 rounded-2xl px-4 py-2.5 flex items-start gap-2.5 text-xs md:text-sm text-gray-700 shadow-2xs">
+                            <span class="text-crono-teal font-bold shrink-0 mt-0.5">ℹ️</span>
+                            <p class="leading-relaxed">
+                                Solo podrás marcar tus tomas en el intervalo de <span class="font-semibold text-crono-blue">su hora programada hasta máximo 1 hora después</span> (se habilitan desde 15 min antes). Si pasa más de 1 hora sin marcarlas, se registrarán automáticamente como <span class="font-semibold text-red-600">Omitida</span>.
+                            </p>
+                        </div>
                     </div>
 
                     <!-- Actualizacion dinámica de las tarjetas de tomas pendientes de hoy -->
@@ -255,6 +263,33 @@
             }
         });
 
+        // Evalúa si la toma puede marcarse según su hora programada:
+        // - Tomada: habilitada desde 15 min antes hasta 60 min después de la hora programada.
+        // - Omitida: habilitada una vez que llegó o pasó la hora programada.
+        function evaluarDisponibilidadToma(fechaHoraProgramada) {
+            const ahora = new Date();
+            const programada = new Date(fechaHoraProgramada);
+            const diffMinutos = (programada - ahora) / 60000;
+
+            const puedeTomar = diffMinutos <= 15 && diffMinutos >= -60;
+            const puedeOmitir = ahora >= programada;
+
+            let estadoTexto = "";
+            if (diffMinutos > 15) {
+                const faltan = Math.ceil(diffMinutos);
+                estadoTexto = `Disponible 15 min antes (en ~${faltan} min)`;
+            } else if (diffMinutos > 0) {
+                estadoTexto = "¡Próxima toma! (disponible en < 15 min)";
+            } else if (diffMinutos >= -60) {
+                const minutosRestantesVentana = Math.max(0, Math.ceil(60 + diffMinutos));
+                estadoTexto = `En ventana de registro (hasta 1 hr después · ${minutosRestantesVentana} min rest.)`;
+            } else {
+                estadoTexto = "Vencida (se marcará como omitida)";
+            }
+
+            return { puedeTomar, puedeOmitir, estadoTexto };
+        }
+
         // --- Inicialización de la vista ---
         document.addEventListener("DOMContentLoaded", async () => {
             if (!verificarSesionActiva()) return;
@@ -267,6 +302,7 @@
             }
 
             await cargarAgendaHoy(usuario.id);
+            setInterval(() => cargarAgendaHoy(usuario.id), 60000);
         });
 
         // Consultar las tomas del día y renderizar solo las que siguen pendientes o toca tomar
@@ -291,42 +327,74 @@
                 }
 
                 tomasPendientes.forEach(toma => {
-                    // Formatear la fecha/hora programada en formato de 2 dígitos (hora y minutos)
-                    const horaFormateada = new Date(toma.fechaHoraProgramada).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                    const fechaObj = new Date(toma.fechaHoraProgramada);
+                    const fechaFormateada = fechaObj.toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric' });
+                    const horaFormateada = fechaObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+                    const { puedeTomar, puedeOmitir, estadoTexto } = evaluarDisponibilidadToma(toma.fechaHoraProgramada);
+
+                    const claseBtnOmitir = puedeOmitir
+                        ? "border-red-500 text-red-500 hover:bg-red-500 hover:text-white cursor-pointer"
+                        : "border-gray-300 text-gray-300 bg-gray-50 opacity-50 cursor-not-allowed";
+
+                    const claseBtnTomar = puedeTomar
+                        ? "border-green-500 text-green-500 hover:bg-green-500 hover:text-white cursor-pointer"
+                        : "border-gray-300 text-gray-300 bg-gray-50 opacity-50 cursor-not-allowed";
+
+                    const tituloOmitir = puedeOmitir
+                        ? "No tomada / Omitida"
+                        : "Disponible desde la hora programada hasta 1 hora después";
+
+                    const tituloTomar = puedeTomar
+                        ? "Tomada (hasta 1 hora después de la hora programada)"
+                        : "Disponible desde 15 min antes hasta máximo 1 hora después de la hora programada";
 
                     const tarjetaHTML = `
-                                                <div class="bg-white rounded-2xl md:rounded-3xl p-5 md:p-6 shadow-sm border border-crono-teal/40 md:border-gray-100 relative transition-all duration-500 ease-in-out" id="toma-${toma.idToma}">
-                                                    <!-- Datos del perfil asociado a la toma -->
-                                                    <div class="mb-3.5 pb-2.5 border-b border-gray-200 md:border-gray-100 flex items-center justify-between text-xs md:text-sm text-gray-500">
-                                                        <span>${toma.perfil.nombre} (${toma.perfil.relacion})</span>
-                                                        <span>Fecha nacimiento: ${toma.perfil.fechaNacimiento}</span>
-                                                    </div>
+                            <div class="bg-white rounded-2xl md:rounded-3xl p-5 md:p-6 shadow-sm border border-crono-teal/40 md:border-gray-100 relative transition-all duration-500 ease-in-out" id="toma-${toma.idToma}">
+                                <!-- Datos del perfil asociado a la toma -->
+                                <div class="mb-3.5 pb-2.5 border-b border-gray-200 md:border-gray-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-xs md:text-sm text-gray-500">
+                                    <span>${toma.perfil.nombre} (${toma.perfil.relacion})</span>
+                                    <span>Fecha nacimiento: ${toma.perfil.fechaNacimiento}</span>
+                                </div>
 
-                                                    <div class="flex items-start gap-4">
-                                                        <div class="w-12 h-12 md:w-14 md:h-14 bg-crono-light rounded-full flex items-center justify-center shrink-0">
-                                                            <svg class="w-6 h-6 md:w-7 md:h-7 text-crono-teal" fill="currentColor" viewBox="0 0 24 24">
-                                                                <path d="M17.34 6.66a5.5 5.5 0 00-7.78 0L6.66 9.56a5.5 5.5 0 000 7.78 5.5 5.5 0 007.78 0l2.9-2.9a5.5 5.5 0 000-7.78zm-4.24 6.36l-2.12-2.12m5.66-2.12L13.1 5.24"></path>
-                                                            </svg>
-                                                        </div>
-                                                        <div class="flex-1 pr-20">
-                                                            <h3 class="font-bold text-crono-dark text-sm md:text-base leading-tight uppercase">${toma.nombreMedicamento}</h3>
-                                                            <p class="text-xs md:text-sm text-gray-600 mt-1">Hora de la toma: <span class="font-semibold text-crono-blue">${horaFormateada} hrs</span></p>
-                                                        </div>
-                                                    </div>
+                                <div class="flex items-start gap-4">
+                                    <div class="w-12 h-12 md:w-14 md:h-14 bg-crono-light rounded-full flex items-center justify-center shrink-0">
+                                        <svg class="w-6 h-6 md:w-7 md:h-7 text-crono-teal" fill="currentColor" viewBox="0 0 24 24">
+                                            <path d="M17.34 6.66a5.5 5.5 0 00-7.78 0L6.66 9.56a5.5 5.5 0 000 7.78 5.5 5.5 0 007.78 0l2.9-2.9a5.5 5.5 0 000-7.78zm-4.24 6.36l-2.12-2.12m5.66-2.12L13.1 5.24"></path>
+                                        </svg>
+                                    </div>
+                                    <div class="flex-1 pr-20">
+                                        <h3 class="font-bold text-crono-dark text-sm md:text-base leading-tight uppercase">${toma.nombreMedicamento}</h3>
+                                        <p class="text-xs md:text-sm text-gray-600 mt-1">
+                                            ${fechaFormateada} · <span class="font-semibold text-crono-blue">${horaFormateada} hrs</span>
+                                        </p>
+                                        <p class="text-[11px] md:text-xs text-gray-500 mt-1">${estadoTexto}</p>
+                                    </div>
+                                </div>
 
-                                                    <!-- Botones de acción rápida: marcar como 'Omitida' (tacha) o 'Tomada' (palomita) -->
-                                                    <div class="absolute bottom-5 right-5 flex gap-3">
-                                                        <!-- Tacha roja: registra la toma como omitida -->
-                                                        <button type="button" onclick="actualizarEstadoToma(${toma.idToma}, 'Omitida')" class="w-8 h-8 rounded-full border-2 border-red-500 text-red-500 flex items-center justify-center hover:bg-red-500 hover:text-white transition-colors" title="No tomada / Omitida">
-                                                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"></path></svg>
-                                                        </button>
-                                                        <!-- Palomita verde: registra la toma como completada -->
-                                                        <button type="button" onclick="actualizarEstadoToma(${toma.idToma}, 'Tomada')" class="w-8 h-8 rounded-full border-2 border-green-500 text-green-500 flex items-center justify-center hover:bg-green-500 hover:text-white transition-colors" title="Tomada">
-                                                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"></path></svg>
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            `;
+                                <!-- Botones de acción rápida: marcar como 'Omitida' (tacha) o 'Tomada' (palomita) -->
+                                <div class="absolute bottom-5 right-5 flex gap-3">
+                                    <!-- Tacha roja: registra la toma como omitida -->
+                                    <button
+                                        type="button"
+                                        ${puedeOmitir ? "" : "disabled"}
+                                        onclick="actualizarEstadoToma(${toma.idToma}, 'Omitida')"
+                                        class="w-8 h-8 rounded-full border-2 flex items-center justify-center transition-colors ${claseBtnOmitir}"
+                                        title="${tituloOmitir}">
+                                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"></path></svg>
+                                    </button>
+                                    <!-- Palomita verde: registra la toma como completada -->
+                                    <button
+                                        type="button"
+                                        ${puedeTomar ? "" : "disabled"}
+                                        onclick="actualizarEstadoToma(${toma.idToma}, 'Tomada')"
+                                        class="w-8 h-8 rounded-full border-2 flex items-center justify-center transition-colors ${claseBtnTomar}"
+                                        title="${tituloTomar}">
+                                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"></path></svg>
+                                    </button>
+                                </div>
+                            </div>
+                        `;
                     contenedor.innerHTML += tarjetaHTML;
                 });
 
@@ -354,7 +422,10 @@
                     })
                 });
 
-                if (!response.ok) throw new Error("No se pudo actualizar el estado");
+                if (!response.ok) {
+                    const errorData = await response.json().catch(() => ({}));
+                    throw new Error(errorData.message || "No se pudo actualizar el estado");
+                }
 
                 if (tarjeta) {
                     // Desvaner y reducir la tarjeta antes de quitarla
@@ -362,7 +433,7 @@
                     tarjeta.style.transform = 'scale(0.95)';
                     setTimeout(() => {
                         tarjeta.remove();
-                        //  mostramos el mensaje de agenda completada cuando ya no queden tomas
+                        // mostramos el mensaje de agenda completada cuando ya no queden tomas
                         const contenedor = document.getElementById('contenedorTomas');
                         if (contenedor && contenedor.children.length === 0) {
                             document.getElementById('mensajeVacio').classList.remove('hidden');
@@ -371,7 +442,7 @@
                 }
             } catch (error) {
                 console.error("Error al actualizar la toma:", error);
-                alert("Hubo un error al registrar la acción.");
+                alert(error.message || "Hubo un error al registrar la acción.");
             }
         }
     </script>

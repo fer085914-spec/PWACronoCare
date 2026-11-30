@@ -25,7 +25,6 @@
                 return;
             }
 
-            // Revalida la sesión si el usuario regresa desde el historial
             window.addEventListener('pageshow', (event) => {
                 if (event.persisted && !tieneSesionValida()) {
                     document.documentElement.style.display = 'none';
@@ -179,6 +178,7 @@
 
     <script>
         const CLAVE_FOTO_TEMP = 'fotoMedicamentoTemp';
+        let valoresIniciales = null;
 
         const sidebar = document.getElementById('sidebar');
         const overlay = document.getElementById('sidebarOverlay');
@@ -242,6 +242,20 @@
                     popup: 'rounded-3xl shadow-2xl border-2 border-[#287F89]'
                 }
             });
+        }
+
+        function normalizarHoraInput(valorHora) {
+            if (!valorHora) return "";
+            if (typeof valorHora === "object" && "hours" in valorHora && "minutes" in valorHora) {
+                const hh = String(valorHora.hours).padStart(2, "0");
+                const mm = String(valorHora.minutes).padStart(2, "0");
+                return `${hh}:${mm}`;
+            }
+            let limpia = String(valorHora).trim();
+            if (limpia.includes("T")) {
+                limpia = limpia.split("T")[1];
+            }
+            return limpia.substring(0, 5);
         }
 
         function actualizarEstadoFotoPendiente() {
@@ -353,29 +367,34 @@
                 if (!response.ok) throw new Error("No se pudo obtener la información del fármaco.");
 
                 const data = await response.json();
-                console.log("Datos recibidos para editar:", data);
 
-                document.getElementById("txtNombreMedicamento").value = data.nombreMedicamento || "";
+                const nombre = data.nombreMedicamento ?? data.NombreMedicamento ?? "";
+                const idVia = data.idVia ?? data.IdVia ?? "";
+                const intervalo = Number(data.intervaloHoras ?? data.IntervaloHoras ?? 8);
+                const duracion = Number(data.duracionDias ?? data.DuracionDias ?? 5);
+                const horaRaw = data.horaPrimeraToma ?? data.HoraPrimeraToma ?? "";
+                const horaFormateada = normalizarHoraInput(horaRaw);
+
+                document.getElementById("txtNombreMedicamento").value = nombre;
                 const tituloEditar = document.getElementById("tituloEditarFarmaco");
-                if (tituloEditar && data.nombreMedicamento) {
-                    tituloEditar.textContent = data.nombreMedicamento;
+                if (tituloEditar && nombre) {
+                    tituloEditar.textContent = nombre;
                 }
 
                 const selectVia = document.getElementById("selectVia");
-                if (selectVia && data.idVia) {
-                    selectVia.value = String(data.idVia);
+                if (selectVia && idVia) {
+                    selectVia.value = String(idVia);
                 }
 
-                document.getElementById("txtIntervalo").value = data.intervaloHoras || 8;
-                document.getElementById("txtDuracion").value = data.duracionDias || 5;
+                document.getElementById("txtIntervalo").value = intervalo;
+                document.getElementById("txtDuracion").value = duracion;
+                document.getElementById("txtHoraInicio").value = horaFormateada;
 
-                if (data.horaPrimeraToma) {
-                    let horaLimpia = data.horaPrimeraToma.toString();
-                    if (horaLimpia.includes('T')) {
-                        horaLimpia = horaLimpia.split('T')[1];
-                    }
-                    document.getElementById("txtHoraInicio").value = horaLimpia.substring(0, 5);
-                }
+                valoresIniciales = {
+                    intervaloHoras: intervalo,
+                    duracionDias: duracion,
+                    horaPrimeraToma: horaFormateada
+                };
 
             } catch (error) {
                 console.error("Error al precargar datos:", error);
@@ -389,6 +408,20 @@
             const usuario = obtenerUsuarioSesion();
 
             const fotoNueva = sessionStorage.getItem(CLAVE_FOTO_TEMP);
+            const intervaloActual = Number(document.getElementById("txtIntervalo").value);
+            const duracionActual = Number(document.getElementById("txtDuracion").value);
+            const horaActual = normalizarHoraInput(document.getElementById("txtHoraInicio").value);
+
+            // Si el cronograma no cambió, conservamos los valores originales exactos
+            // para evitar que el SP regenere tomas innecesariamente.
+            const cambioCronograma = !valoresIniciales
+                || intervaloActual !== valoresIniciales.intervaloHoras
+                || duracionActual !== valoresIniciales.duracionDias
+                || horaActual !== valoresIniciales.horaPrimeraToma;
+
+            const intervaloEnviar = cambioCronograma ? intervaloActual : valoresIniciales.intervaloHoras;
+            const duracionEnviar = cambioCronograma ? duracionActual : valoresIniciales.duracionDias;
+            const horaEnviar = (cambioCronograma ? horaActual : valoresIniciales.horaPrimeraToma) + ":00";
 
             const modeloEdicion = {
                 idUsuario: usuario.id,
@@ -396,9 +429,9 @@
                 idVia: Number(document.getElementById("selectVia").value),
                 nombreMedicamento: document.getElementById("txtNombreMedicamento").value.trim(),
                 foto: fotoNueva && fotoNueva.trim() !== "" ? fotoNueva : null,
-                intervaloHoras: Number(document.getElementById("txtIntervalo").value),
-                duracionDias: Number(document.getElementById("txtDuracion").value),
-                horaPrimeraToma: document.getElementById("txtHoraInicio").value + ":00"
+                intervaloHoras: intervaloEnviar,
+                duracionDias: duracionEnviar,
+                horaPrimeraToma: horaEnviar
             };
 
             try {

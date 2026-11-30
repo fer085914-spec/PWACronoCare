@@ -122,10 +122,10 @@
                     </h2>
                 </div>
 
-                <!-- columnas: datos del fármaco y tomas -->
+                <!-- Columnas: datos del fármaco y tomas -->
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-8 w-full items-start">
 
-                    <!-- izquierda: foto, nombre y vía de administración -->
+                    <!-- Izquierda: foto, nombre y vía de administración -->
                     <div class="flex flex-col gap-4 md:bg-white md:p-7 md:rounded-3xl md:shadow-sm md:border md:border-gray-100">
                         <div id="contenedorFoto" class="w-full h-56 md:h-52 bg-gray-200/50 md:bg-[#DCE5E9] rounded-xl md:rounded-2xl overflow-hidden flex items-center justify-center border-2 md:border-0 border-gray-400 shadow-2xs">
                             <span class="text-gray-500 md:text-gray-400 font-bold tracking-widest text-xs md:text-sm uppercase">FOTO DEL FÁRMACO</span>
@@ -146,10 +146,25 @@
                         </div>
                     </div>
 
-                    <!-- derecha: listado de tomas agrupadas por fecha -->
+                    <!-- Derecha: tomas anteriores (colapsables) y tomas programadas agrupadas por fecha -->
                     <div class="flex flex-col md:bg-white md:p-7 md:rounded-3xl md:shadow-sm md:border md:border-gray-100">
                         <h3 class="font-bold text-crono-dark mb-3 text-base md:text-xl">Tomas programadas</h3>
 
+                        <!-- Botón antes de HOY para visualizar u ocultar tomas anteriores -->
+                        <div class="mb-3">
+                            <button type="button"
+                                    id="btnToggleTomasAnteriores"
+                                    class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full text-xs md:text-sm font-semibold bg-crono-light text-crono-teal border border-crono-teal/30 hover:bg-crono-teal hover:text-white transition-colors">
+                                <span id="iconoTomasAnteriores">🕒</span>
+                                <span id="textoBtnTomasAnteriores">Ver tomas anteriores</span>
+                            </button>
+                        </div>
+
+                        <!-- Contenedor colapsable de tomas anteriores -->
+                        <div id="contenedorTomasAnteriores" class="hidden flex-col gap-3 mb-4 pb-4 border-b border-gray-200">
+                        </div>
+
+                        <!-- Listado de tomas de hoy y días siguientes -->
                         <div class="flex flex-col gap-4 md:gap-3" id="contenedorTomas">
                             <div class="flex items-center gap-2 mb-2 text-crono-dark font-semibold text-sm">
                                 <span class="text-lg">📅</span> Cargando tomas...
@@ -258,9 +273,135 @@
             }
         });
 
-        // Guardamos el fármaco actual para usarlo al ocultar o editar
+        // Guardamos el fármaco actual para usarlo al ocultar, editar o listar tomas anteriores
         let idMedicamentoActual = null;
         let nombreMedicamentoActual = 'este medicamento';
+        let tomasAnterioresCargadas = false;
+        let tomasAnterioresVisibles = false;
+
+        function obtenerHoraToma(toma, fechaCompleta) {
+            if (toma.hora && String(toma.hora).trim() !== '') {
+                return toma.hora;
+            }
+            return fechaCompleta.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        }
+
+        function renderizarFilaTomaHistorial(toma, numeroToma) {
+            const fechaObj = toma.fechaHoraProgramada ? new Date(toma.fechaHoraProgramada) : new Date();
+            const horaFormateada = obtenerHoraToma(toma, fechaObj);
+            const estado = toma.estado;
+
+            if (estado === "Tomada") {
+                return `
+                        <div class="flex items-center justify-between px-3 py-2 rounded-2xl bg-gray-50">
+                            <div class="flex items-center gap-3">
+                                <div class="w-7 h-7 rounded-full bg-green-100 text-green-700 flex items-center justify-center shrink-0">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M5 13l4 4L19 7"></path></svg>
+                                </div>
+                                <span class="font-medium text-crono-dark text-xs md:text-sm">Toma ${numeroToma} (${horaFormateada})</span>
+                            </div>
+                            <span class="text-green-700 text-xs font-semibold">Tomada</span>
+                        </div>`;
+            }
+
+            if (estado === "Omitida") {
+                return `
+                        <div class="flex items-center justify-between px-3 py-2 rounded-2xl bg-gray-50 opacity-80">
+                            <div class="flex items-center gap-3">
+                                <div class="w-7 h-7 rounded-full border border-red-400 flex items-center justify-center text-red-500 shrink-0">
+                                    <span class="font-bold text-xs">✕</span>
+                                </div>
+                                <span class="font-medium text-gray-600 text-xs md:text-sm">Toma ${numeroToma} (${horaFormateada})</span>
+                            </div>
+                            <span class="text-red-500 text-xs font-semibold">Omitida</span>
+                        </div>`;
+            }
+
+            return `
+                    <div class="flex items-center justify-between px-3 py-2 rounded-2xl bg-gray-50">
+                        <div class="flex items-center gap-3">
+                            <div class="w-7 h-7 rounded-full bg-gray-200 text-crono-dark flex items-center justify-center shrink-0">
+                                <span class="font-bold text-xs">!</span>
+                            </div>
+                            <span class="font-medium text-crono-dark text-xs md:text-sm">Toma ${numeroToma} (${horaFormateada})</span>
+                        </div>
+                        <span class="text-gray-500 text-xs font-semibold">${estado || 'Pendiente'}</span>
+                    </div>`;
+        }
+
+        async function alternarTomasAnteriores() {
+            if (!verificarSesionActiva()) return;
+            const idUsuario = obtenerUsuarioSesion();
+            const contenedorAnt = document.getElementById("contenedorTomasAnteriores");
+            const textoBtn = document.getElementById("textoBtnTomasAnteriores");
+
+            if (!contenedorAnt || !idMedicamentoActual) return;
+
+            tomasAnterioresVisibles = !tomasAnterioresVisibles;
+            contenedorAnt.classList.toggle("hidden", !tomasAnterioresVisibles);
+            contenedorAnt.classList.toggle("flex", tomasAnterioresVisibles);
+
+            if (textoBtn) {
+                textoBtn.textContent = tomasAnterioresVisibles ? "Ocultar tomas anteriores" : "Ver tomas anteriores";
+            }
+
+            if (!tomasAnterioresVisibles || tomasAnterioresCargadas) return;
+
+            contenedorAnt.innerHTML = `<p class="text-xs text-gray-500 px-2 py-1">Cargando tomas anteriores...</p>`;
+
+            try {
+                const response = await fetch(`/api/Auth/medicamentos/tomas-anteriores/${idUsuario}/${idMedicamentoActual}`);
+                if (!response.ok) throw new Error("No se pudieron cargar las tomas anteriores.");
+
+                const data = await response.json();
+                const lista = Array.isArray(data) ? data : (data.tomas || []);
+                tomasAnterioresCargadas = true;
+
+                if (lista.length === 0) {
+                    contenedorAnt.innerHTML = `<p class="text-xs text-gray-500 px-2 py-1">No hay tomas anteriores registradas.</p>`;
+                    return;
+                }
+
+                const ordenadas = [...lista].sort((a, b) => new Date(a.fechaHoraProgramada) - new Date(b.fechaHoraProgramada));
+                const grupos = {};
+
+                ordenadas.forEach(t => {
+                    const d = new Date(t.fechaHoraProgramada);
+                    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                    if (!grupos[key]) grupos[key] = [];
+                    grupos[key].push(t);
+                });
+
+                let htmlFinal = "";
+                let num = 1;
+                Object.keys(grupos).sort().forEach(key => {
+                    const [yyyy, mm, dd] = key.split("-");
+                    const fechaEtiqueta = new Date(yyyy, mm - 1, dd).toLocaleDateString("es-MX", {
+                        weekday: "short",
+                        day: "2-digit",
+                        month: "short",
+                        year: "numeric"
+                    });
+
+                    htmlFinal += `
+                            <div class="flex items-center gap-2 mt-1 text-gray-600 font-semibold text-xs">
+                                <span>🗓️</span> <span class="capitalize">${fechaEtiqueta}</span>
+                            </div>
+                        `;
+
+                    grupos[key].forEach(t => {
+                        htmlFinal += renderizarFilaTomaHistorial(t, num++);
+                    });
+                });
+
+                contenedorAnt.innerHTML = htmlFinal;
+            } catch (error) {
+                console.error("Error al cargar tomas anteriores:", error);
+                contenedorAnt.innerHTML = `<p class="text-xs text-red-500 px-2 py-1">Error al obtener el historial de tomas.</p>`;
+            }
+        }
+
+        document.getElementById("btnToggleTomasAnteriores")?.addEventListener("click", alternarTomasAnteriores);
 
         // Oculta (borrado lógico) el medicamento en la API previa confirmación
         async function ocultarFarmaco(idMedicamento, nombre) {
@@ -337,7 +478,6 @@
             if (!verificarSesionActiva()) return;
 
             const idUsuario = obtenerUsuarioSesion();
-            // Leer el id del medicamento desde la URL (?id=...)
             const params = new URLSearchParams(window.location.search);
             const idMedicamento = params.get("id");
             idMedicamentoActual = idMedicamento;
@@ -408,7 +548,6 @@
                         return;
                     }
 
-                    // Agrupamos las tomas bajo clave YYYY-MM-DD
                     const tomasPorFecha = {};
                     listaTomas.forEach(toma => {
                         const fechaCompleta = toma.fechaHoraProgramada ? new Date(toma.fechaHoraProgramada) : new Date();
@@ -423,12 +562,10 @@
                         tomasPorFecha[fechaKey].push(toma);
                     });
 
-                    // Clave de hoy para mostrar "Hoy" en vez de la fecha
                     const hoyObj = new Date();
                     const hoyKey = `${hoyObj.getFullYear()}-${String(hoyObj.getMonth() + 1).padStart(2, '0')}-${String(hoyObj.getDate()).padStart(2, '0')}`;
 
                     let contadorGlobalToma = 1;
-                    // Recorre las fechas en orden cronológico
                     Object.keys(tomasPorFecha).sort().forEach(fechaKey => {
                         const tomasDelDia = tomasPorFecha[fechaKey];
 
@@ -441,65 +578,64 @@
                             etiquetaFecha = d.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' });
                         }
 
-                        // Encabezado del día
                         const headerFechaHTML = `
-                                                <div class="flex items-center gap-2 mt-2 mb-1 text-crono-dark font-semibold text-sm border-b border-gray-100 pb-1.5">
-                                                    <span class="text-base">📅</span> <span class="capitalize">${etiquetaFecha}</span>
-                                                </div>
-                                            `;
+                                <div class="flex items-center gap-2 mt-2 mb-1 text-crono-dark font-semibold text-sm border-b border-gray-100 pb-1.5">
+                                    <span class="text-base">📅</span> <span class="capitalize">${etiquetaFecha}</span>
+                                </div>
+                            `;
                         contenedorTomas.innerHTML += headerFechaHTML;
 
-                        // Pinta cada toma según su estado (Tomada, ¡TOCA!, Omitida o Pendiente)
                         tomasDelDia.forEach(toma => {
                             let htmlToma = "";
                             const numeroToma = contadorGlobalToma++;
-                            const horaToma = toma.hora || '';
+                            const fechaCompleta = toma.fechaHoraProgramada ? new Date(toma.fechaHoraProgramada) : new Date();
+                            const horaToma = obtenerHoraToma(toma, fechaCompleta);
                             const estado = toma.estado;
 
                             if (estado === "Tomada") {
                                 htmlToma = `
-                                                        <div class="flex items-center justify-between px-3 py-2 rounded-2xl">
-                                                            <div class="flex items-center gap-3.5">
-                                                                <div class="w-8 h-8 rounded-full bg-[#E5EAEE] text-crono-dark flex items-center justify-center shrink-0">
-                                                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M5 13l4 4L19 7"></path></svg>
-                                                                </div>
-                                                                <span class="font-medium text-crono-dark text-sm">Toma ${numeroToma} (${horaToma})</span>
-                                                            </div>
-                                                            <span class="text-gray-600 text-xs font-semibold">Tomada</span>
-                                                        </div>`;
+                                        <div class="flex items-center justify-between px-3 py-2 rounded-2xl">
+                                            <div class="flex items-center gap-3.5">
+                                                <div class="w-8 h-8 rounded-full bg-[#E5EAEE] text-crono-dark flex items-center justify-center shrink-0">
+                                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M5 13l4 4L19 7"></path></svg>
+                                                </div>
+                                                <span class="font-medium text-crono-dark text-sm">Toma ${numeroToma} (${horaToma})</span>
+                                            </div>
+                                            <span class="text-gray-600 text-xs font-semibold">Tomada</span>
+                                        </div>`;
                             } else if (estado === "Toca" || estado === "¡TOCA!") {
                                 htmlToma = `
-                                                        <div class="flex items-center justify-between bg-[#B9DCE3] px-3.5 py-2.5 rounded-full border border-crono-teal/30">
-                                                            <div class="flex items-center gap-3.5">
-                                                                <div class="w-8 h-8 rounded-full bg-[#DCECEF] text-crono-dark flex items-center justify-center shrink-0">
-                                                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-                                                                </div>
-                                                                <span class="font-semibold text-crono-dark text-sm">Toma ${numeroToma} (${horaToma})</span>
-                                                            </div>
-                                                            <span class="text-crono-teal text-xs font-bold">¡TOCA!</span>
-                                                        </div>`;
+                                        <div class="flex items-center justify-between bg-[#B9DCE3] px-3.5 py-2.5 rounded-full border border-crono-teal/30">
+                                            <div class="flex items-center gap-3.5">
+                                                <div class="w-8 h-8 rounded-full bg-[#DCECEF] text-crono-dark flex items-center justify-center shrink-0">
+                                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                                                </div>
+                                                <span class="font-semibold text-crono-dark text-sm">Toma ${numeroToma} (${horaToma})</span>
+                                            </div>
+                                            <span class="text-crono-teal text-xs font-bold">¡TOCA!</span>
+                                        </div>`;
                             } else if (estado === "Omitida") {
                                 htmlToma = `
-                                                        <div class="flex items-center justify-between px-3 py-2 rounded-2xl opacity-70">
-                                                            <div class="flex items-center gap-3.5">
-                                                                <div class="w-8 h-8 rounded-full border border-red-400 flex items-center justify-center text-red-500 bg-transparent shrink-0">
-                                                                    <span class="font-bold text-xs">✕</span>
-                                                                </div>
-                                                                <span class="font-medium text-gray-600 text-sm">Toma ${numeroToma} (${horaToma})</span>
-                                                            </div>
-                                                            <span class="text-red-500 text-xs font-semibold">Omitida</span>
-                                                        </div>`;
+                                        <div class="flex items-center justify-between px-3 py-2 rounded-2xl opacity-70">
+                                            <div class="flex items-center gap-3.5">
+                                                <div class="w-8 h-8 rounded-full border border-red-400 flex items-center justify-center text-red-500 bg-transparent shrink-0">
+                                                    <span class="font-bold text-xs">✕</span>
+                                                </div>
+                                                <span class="font-medium text-gray-600 text-sm">Toma ${numeroToma} (${horaToma})</span>
+                                            </div>
+                                            <span class="text-red-500 text-xs font-semibold">Omitida</span>
+                                        </div>`;
                             } else {
                                 htmlToma = `
-                                                        <div class="flex items-center justify-between px-3 py-2 rounded-2xl">
-                                                            <div class="flex items-center gap-3.5">
-                                                                <div class="w-8 h-8 rounded-full bg-[#E5EAEE] text-crono-dark flex items-center justify-center shrink-0">
-                                                                    <span class="font-bold text-xs">!</span>
-                                                                </div>
-                                                                <span class="font-medium text-crono-dark text-sm">Toma ${numeroToma} (${horaToma})</span>
-                                                            </div>
-                                                            <span class="text-gray-500 text-xs font-semibold">Pendiente</span>
-                                                        </div>`;
+                                        <div class="flex items-center justify-between px-3 py-2 rounded-2xl">
+                                            <div class="flex items-center gap-3.5">
+                                                <div class="w-8 h-8 rounded-full bg-[#E5EAEE] text-crono-dark flex items-center justify-center shrink-0">
+                                                    <span class="font-bold text-xs">!</span>
+                                                </div>
+                                                <span class="font-medium text-crono-dark text-sm">Toma ${numeroToma} (${horaToma})</span>
+                                            </div>
+                                            <span class="text-gray-500 text-xs font-semibold">Pendiente</span>
+                                        </div>`;
                             }
 
                             contenedorTomas.innerHTML += htmlToma;
